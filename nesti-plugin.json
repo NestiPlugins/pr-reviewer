@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "pr-reviewer",
+  "nesti_plugin_api": 1,
+  "compose": "compose.yml",
+  "prepare": ["python3", "scripts/prepare.py"],
+  "configure": ["python3", "scripts/configure.py"],
+  "config": {
+    "env_example": ".env.example",
+    "required": ["GITHUB_TOKEN", "OPENROUTER_API_KEY", "REVIEWER_BOT_LOGIN", "REVIEWER_NESTI_LOGIN", "REVIEWER_REPO"]
+  },
+  "settings": [{"key": "REVIEWER_MODEL"}, {"key": "OPENROUTER_API_KEY", "secret": true}],
+  "events": [
+    {"name": "github.pull_request.ready", "service": "reviewer", "port": 8080, "path": "/webhook/github",
+     "readiness_path": "/healthz", "secret_key": "GITHUB_WEBHOOK_SECRET"}
+  ]
+}

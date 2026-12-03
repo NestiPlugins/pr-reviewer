@@ -1,0 +1,40 @@
+# The pr-reviewer plugin's single service: the diff-only reviewer (service/reviewer.py).
+# Nesti runs it as Compose project nesti-plugin-pr-reviewer after scripts/configure.py wrote the prompt.
+# Nesti supplies NESTI_PLUGIN_SHA (the image tag) and NESTI_PLUGIN_WORK_DIR (the generated prompt).
+name: nesti-plugin-pr-reviewer
+
+services:
+  reviewer:
+    image: nesti-pr-reviewer:${NESTI_PLUGIN_SHA:?run through nesti /plugin enable}
+    container_name: nesti-pr-reviewer
+    init: true
+    restart: unless-stopped
+    read_only: true
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:?GITHUB_WEBHOOK_SECRET must be set in .env}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:?GITHUB_TOKEN must be set in .env}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?OPENROUTER_API_KEY must be set in .env}
+      REVIEWER_BOT_LOGIN: ${REVIEWER_BOT_LOGIN:?REVIEWER_BOT_LOGIN must be set in .env}
+      REVIEWER_NESTI_LOGIN: ${REVIEWER_NESTI_LOGIN:?REVIEWER_NESTI_LOGIN must be set in .env}
+      REVIEWER_REPO: ${REVIEWER_REPO:?REVIEWER_REPO must be set in .env}
+      REVIEWER_MODEL: ${REVIEWER_MODEL:-deepseek/deepseek-v4-pro:high}
+    volumes:
+      - type: bind
+        source: ${NESTI_PLUGIN_WORK_DIR:?run through nesti /plugin enable}/generated/system_prompt.md
+        target: /config/system_prompt.md
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - default
+      - nesti-plugins
+    # No `ports:`: Nesti reaches the webhook over nesti-plugins only.
+
+networks:
+  default: {}
+  nesti-plugins:
+    name: nesti-plugins
+    external: true
