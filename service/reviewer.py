@@ -186,7 +186,7 @@ def numbered_patch(patch: str) -> str:
 
 
 def comment_payload(c: dict) -> dict:
-    payload = {"path": c["path"], "line": c["line"], "side": c["side"], "body": c["body"]}
+    payload = {"path": c["path"], "line": c["line"], "side": c["side"], "body": no_mentions(c["body"])}
     if c.get("start_line") is not None:
         payload["start_line"] = c["start_line"]
         payload["start_side"] = c["side"]
@@ -267,11 +267,29 @@ def parse_review(text: str) -> dict:
     return {"rank": rank, "type": kind, "summary": summary.strip(), "comments": comments}
 
 
+_MENTION_RE = re.compile(r"@(?=[A-Za-z0-9])")
+
+
+def no_mentions(text: str) -> str:
+    """A zero-width joiner after each @ that would ping a user or team on GitHub; idempotent."""
+    return _MENTION_RE.sub("@\u200d", text)
+
+
+def _code_span(text: str) -> str:
+    """``text`` as a Markdown code span its own backticks cannot close."""
+    if "`" not in text:
+        return "`%s`" % text
+    fence = "`" * (max(len(run) for run in re.findall("`+", text)) + 1)
+    return "%s %s %s" % (fence, text, fence)
+
+
 def review_body(summary: str, dropped: list[dict], heading: str = "Not anchored to diff") -> str:
+    summary = no_mentions(summary)
     if not dropped:
         return summary
     return summary + "\n\n## %s\n" % heading + "\n".join(
-        "- **`%s:%s`**: %s" % (c["path"], c["line"], c["body"]) for c in dropped)
+        "- **%s**: %s" % (_code_span(no_mentions(re.sub(r"[\r\n]", " ", "%s:%s" % (c["path"], c["line"])))),
+                          no_mentions(c["body"])) for c in dropped)
 
 
 # ---------------------------------------------------------------------------
@@ -481,6 +499,8 @@ class Reviewer:
 
 def make_server(reviewer: Reviewer, host: str, port: int) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30  # seconds per socket operation: a stalled body read cannot hold a thread
+
         def _reply(self, status: int, data: dict) -> None:
             raw = json.dumps(data).encode("utf-8")
             self.send_response(status)

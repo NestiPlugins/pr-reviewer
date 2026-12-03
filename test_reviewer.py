@@ -366,6 +366,23 @@ class ServiceUnits(unittest.TestCase):
                          {"path": "a.py", "line": 3, "side": "RIGHT", "body": "x", "start_line": 2,
                           "start_side": "RIGHT"})
 
+    def test_review_text_neutralizes_mentions_and_escapes_paths(self):
+        zwj = "\u200d"
+        self.assertEqual(reviewer.no_mentions("hi @alice, @org/team, a@b, @ x"),
+                         "hi @%salice, @%sorg/team, a@%sb, @ x" % (zwj, zwj, zwj))
+        once = reviewer.no_mentions("@alice")
+        self.assertEqual(reviewer.no_mentions(once), once)
+        c = {"path": "@a.py", "line": 3, "side": "RIGHT", "body": "ask @bob"}
+        self.assertEqual(reviewer.comment_payload(c),
+                         {"path": "@a.py", "line": 3, "side": "RIGHT", "body": "ask @%sbob" % zwj})
+        self.assertEqual(reviewer.review_body("cc @alice", []), "cc @%salice" % zwj)
+        body = reviewer.review_body("cc @alice", [dict(c, path="a`b.py"), dict(c, path="x``y.py")])
+        self.assertEqual(body, "cc @%salice\n\n## Not anchored to diff\n"
+                               "- **`` a`b.py:3 ``**: ask @%sbob\n"
+                               "- **``` x``y.py:3 ```**: ask @%sbob" % (zwj, zwj, zwj))
+        line = reviewer.review_body("s", [dict(c, path="x\n\n@alice")]).split("\n")[-1]
+        self.assertEqual(line, "- **`x  @%salice:3`**: ask @%sbob" % (zwj, zwj))
+
     def test_parse_review(self):
         reply = '{"rank": "P1", "type": "fix", "summary": "ok", "comments": [{"path": "a.py", "line": 2, "body": "b"}]}'
         for text in ("```json\n%s\n```" % reply, "Here you go:\n%s\nThanks." % reply):
@@ -462,9 +479,16 @@ class FakeService(BaseHTTPRequestHandler):
         pass
 
 
-MODEL_REPLY = json.dumps({"rank": "p1", "type": "fix", "summary": "Looks right.", "comments": [
-    {"path": "a.py", "line": 2, "side": "RIGHT", "body": "**nit** name"},
-    {"path": "a.py", "line": 40, "body": "**blocking** off the diff"}]})
+MODEL_REPLY = json.dumps({"rank": "p1", "type": "fix", "summary": "Looks right, @alice.", "comments": [
+    {"path": "a.py", "line": 2, "side": "RIGHT", "body": "**nit** name, @bob"},
+    {"path": "a.py", "line": 40, "body": "**blocking** off the diff, @org/team"}]})
+
+
+def assert_no_raw_mentions(test, review):
+    text = json.dumps(review, ensure_ascii=False)
+    for login in ("@alice", "@bob", "@org/team"):
+        test.assertNotIn(login, text)
+        test.assertIn("@\u200d" + login[1:], text)
 
 
 class ServiceWebhook(unittest.TestCase):
@@ -533,8 +557,10 @@ class ServiceWebhook(unittest.TestCase):
         self.assertEqual(len(review), 1)
         review = review[0]["json"]
         self.assertEqual((review["event"], review["commit_id"]), ("COMMENT", HEAD))
-        self.assertEqual(review["comments"], [{"path": "a.py", "line": 2, "side": "RIGHT", "body": "**nit** name"}])
+        self.assertEqual(review["comments"],
+                         [{"path": "a.py", "line": 2, "side": "RIGHT", "body": "**nit** name, @\u200dbob"}])
         self.assertIn("## Not anchored to diff", review["body"])
+        assert_no_raw_mentions(self, review)
         model = self.posts("/chat/completions")[0]
         self.assertEqual(model["json"]["model"], self.cfg.model)
         self.assertNotIn("reasoning", model["json"])
@@ -576,6 +602,7 @@ class ServiceWebhook(unittest.TestCase):
         self.assertEqual(reviews[1]["json"]["comments"], [])
         self.assertIn("## Inline findings", reviews[1]["json"]["body"])
         self.assertIn("## Not anchored to diff", reviews[1]["json"]["body"])
+        assert_no_raw_mentions(self, reviews[1]["json"])
 
     def test_model_redirect_is_not_followed(self):
         FakeService.redirect_model = True
@@ -652,6 +679,8 @@ class PackageFiles(unittest.TestCase):
         svc = config["services"]["reviewer"]
         self.assertFalse(svc.get("ports"), "no published port")
         self.assertEqual((svc.get("read_only"), svc.get("user"), svc.get("cap_drop")), (True, "65534:65534", ["ALL"]))
+        self.assertIn(str(svc.get("mem_limit")), ("256m", "268435456"))
+        self.assertEqual(svc.get("pids_limit"), 64)
         self.assertEqual(len(svc["volumes"]), 1)
         mount = svc["volumes"][0]
         self.assertEqual((mount["type"], mount.get("read_only"), mount["target"]),
