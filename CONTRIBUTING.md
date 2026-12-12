@@ -1,6 +1,6 @@
 # Contributing
 
-Ask for repository access in the Nesti Discord channel and include your GitHub username. Contributors receive **Read** access: contribute through a private fork and a pull request, not a direct push. The maintainer reviews and merges PRs.
+Contribute through a fork and a pull request; the maintainer reviews and merges PRs.
 
 ## Pull requests
 
@@ -12,5 +12,3 @@ Ask for repository access in the Nesti Discord channel and include your GitHub u
 ## Licence
 
 Submit only work you have the right to contribute. Your original contributions are provided under this project's [MIT License](LICENSE). Preserve [upstream notices](prompts/NOTICE) and disclose any additional third-party licences.
-
-Private access controls who can enter this repository; it does not remove the copying and redistribution rights granted by MIT.
