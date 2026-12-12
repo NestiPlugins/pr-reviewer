@@ -22,7 +22,8 @@ services:
       REVIEWER_BOT_LOGIN: ${REVIEWER_BOT_LOGIN:?REVIEWER_BOT_LOGIN must be set in .env}
       REVIEWER_NESTI_LOGIN: ${REVIEWER_NESTI_LOGIN:?REVIEWER_NESTI_LOGIN must be set in .env}
       REVIEWER_REPO: ${REVIEWER_REPO:?REVIEWER_REPO must be set in .env}
-      REVIEWER_MODEL: ${REVIEWER_MODEL:-deepseek/deepseek-v4-pro:high}
+      REVIEWER_MODEL: ${REVIEWER_MODEL:-deepseek/deepseek-v4-pro}
+      REVIEWER_EFFORT: ${REVIEWER_EFFORT:-high}
     volumes:
       - type: bind
         source: ${NESTI_PLUGIN_WORK_DIR:?run through nesti /plugin enable}/generated/system_prompt.md

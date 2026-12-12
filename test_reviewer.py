@@ -325,27 +325,22 @@ PATCH = "@@ -1,3 +1,4 @@\n a\n-b\n+c\n+d\n e"
 
 
 class ServiceUnits(unittest.TestCase):
-    def test_model_spec(self):
-        cases = {"nvidia/nemotron-3-ultra-550b-a55b:free": ("nvidia/nemotron-3-ultra-550b-a55b:free", None),
-                 "openrouter/nvidia/nemotron-3.5-super-vl:free:high": ("nvidia/nemotron-3.5-super-vl:free", "high"),
-                 "openrouter/deepseek/deepseek-v4-pro": ("deepseek/deepseek-v4-pro", None),
-                 "deepseek/deepseek-v4-pro:low": ("deepseek/deepseek-v4-pro", "low"),
-                 "m/x:xhigh": ("m/x", "xhigh")}
-        for spec, expected in cases.items():
-            self.assertEqual(reviewer.parse_model_spec(spec), expected, spec)
-
-    def test_model_spec_in_config(self):
+    def test_model_and_effort_in_config(self):
         with tempfile.TemporaryDirectory() as tmp:
             prompt = os.path.join(tmp, "p.md")
             with open(prompt, "w") as handle:
                 handle.write("PROMPT")
             env = {"GITHUB_WEBHOOK_SECRET": "s", "GITHUB_TOKEN": "t", "OPENROUTER_API_KEY": "k",
-                   "REVIEWER_BOT_LOGIN": "bot", "REVIEWER_NESTI_LOGIN": "nesti", "REVIEWER_REPO": "o/r"}
-            cfg = reviewer.load_config(dict(env, REVIEWER_MODEL="openrouter/a/b:free:medium"), prompt)
+                   "REVIEWER_BOT_LOGIN": "bot", "REVIEWER_NESTI_LOGIN": "nesti", "REVIEWER_REPO": "o/r",
+                   "REVIEWER_MODEL": "a/b:free"}
+            cfg = reviewer.load_config(dict(env, REVIEWER_EFFORT="medium"), prompt)
             self.assertEqual((cfg.model, cfg.effort), ("a/b:free", "medium"))
-            for spec in ("openrouter/", ":high", "openrouter/:low"):
-                with self.assertRaises(ValueError, msg=spec):
-                    reviewer.load_config(dict(env, REVIEWER_MODEL=spec), prompt)
+            for unset in ({}, {"REVIEWER_EFFORT": " "}):
+                cfg = reviewer.load_config(dict(env, **unset), prompt)
+                self.assertEqual((cfg.model, cfg.effort), ("a/b:free", None))
+            for effort in ("max", "High", "free"):
+                with self.assertRaises(ValueError, msg=effort):
+                    reviewer.load_config(dict(env, REVIEWER_EFFORT=effort), prompt)
 
     def test_anchors_and_numbered_patch(self):
         self.assertEqual(reviewer.anchorable_lines(PATCH), (frozenset({1, 2, 3, 4}), frozenset({1, 2, 3})))
@@ -631,7 +626,9 @@ MANIFEST = {
         "env_example": ".env.example",
         "required": ["GITHUB_TOKEN", "OPENROUTER_API_KEY", "REVIEWER_BOT_LOGIN", "REVIEWER_NESTI_LOGIN", "REVIEWER_REPO"],
     },
-    "settings": [{"key": "REVIEWER_MODEL"}, {"key": "OPENROUTER_API_KEY", "secret": True}],
+    "settings": [{"key": "REVIEWER_MODEL", "model": "openrouter"},
+                 {"key": "REVIEWER_EFFORT", "choices": ["none", "minimal", "low", "medium", "high", "xhigh"]},
+                 {"key": "OPENROUTER_API_KEY", "secret": True}],
     "events": [
         {"name": "github.pull_request.ready", "service": "reviewer", "port": 8080, "path": "/webhook/github",
          "readiness_path": "/healthz", "secret_key": "GITHUB_WEBHOOK_SECRET"},
@@ -661,10 +658,13 @@ class PackageFiles(unittest.TestCase):
         self.assertEqual(manifest, MANIFEST)
         example = (ROOT / manifest["config"]["env_example"]).read_text()
         keys = re.findall(r"^([A-Z_]+)=", example, re.M)
-        self.assertLessEqual(set(manifest["config"]["required"]) | {"GITHUB_WEBHOOK_SECRET", "REVIEWER_MODEL"},
-                             set(keys))
-        self.assertIn("REVIEWER_MODEL=deepseek/deepseek-v4-pro:high", example)
-        self.assertIn("${REVIEWER_MODEL:-deepseek/deepseek-v4-pro:high}", (ROOT / "compose.yml").read_text())
+        self.assertLessEqual(set(manifest["config"]["required"])
+                             | {"GITHUB_WEBHOOK_SECRET", "REVIEWER_MODEL", "REVIEWER_EFFORT"}, set(keys))
+        self.assertIn("REVIEWER_MODEL=deepseek/deepseek-v4-pro\n", example)
+        self.assertIn("REVIEWER_EFFORT=high\n", example)
+        compose = (ROOT / "compose.yml").read_text()
+        self.assertIn("${REVIEWER_MODEL:-deepseek/deepseek-v4-pro}", compose)
+        self.assertIn("${REVIEWER_EFFORT:-high}", compose)
         for name in (".env.example", "compose.yml", "nesti-plugin.json"):
             self.assertNotIn("ROBOMP", (ROOT / name).read_text(), name)
 

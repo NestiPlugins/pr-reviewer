@@ -62,18 +62,6 @@ _REQUIRED = ("GITHUB_WEBHOOK_SECRET", "GITHUB_TOKEN", "OPENROUTER_API_KEY", "REV
              "REVIEWER_NESTI_LOGIN", "REVIEWER_REPO", "REVIEWER_MODEL")
 
 
-def parse_model_spec(spec: str) -> "tuple[str, Optional[str]]":
-    """``[openrouter/]<model-id>[:<effort>]`` → (OpenRouter model id, reasoning effort or None)."""
-    model = spec.strip()
-    if model.startswith("openrouter/"):
-        model = model[len("openrouter/"):]
-    effort = None
-    head, sep, tail = model.rpartition(":")
-    if sep and tail in EFFORTS:
-        model, effort = head, tail
-    return model, effort
-
-
 def load_config(env: Mapping[str, str], prompt_path: str) -> Config:
     """Validated settings; raises ValueError."""
     values = {key: env.get(key, "").strip() for key in _REQUIRED}
@@ -89,13 +77,14 @@ def load_config(env: Mapping[str, str], prompt_path: str) -> Config:
         raise ValueError("cannot read the system prompt %s: %s" % (prompt_path, exc)) from exc
     if not prompt.strip():
         raise ValueError("the system prompt %s is empty" % prompt_path)
-    model, effort = parse_model_spec(values["REVIEWER_MODEL"])
-    if not model:
-        raise ValueError("REVIEWER_MODEL has no model id: %r" % values["REVIEWER_MODEL"])
+    effort = env.get("REVIEWER_EFFORT", "").strip() or None
+    if effort is not None and effort not in EFFORTS:
+        raise ValueError("REVIEWER_EFFORT must be empty or one of: %s" % ", ".join(EFFORTS))
     return Config(webhook_secret=values["GITHUB_WEBHOOK_SECRET"].encode("utf-8"),
                   github_token=values["GITHUB_TOKEN"], openrouter_key=values["OPENROUTER_API_KEY"],
                   bot_login=values["REVIEWER_BOT_LOGIN"].lower(), nesti_login=values["REVIEWER_NESTI_LOGIN"].lower(),
-                  repo=values["REVIEWER_REPO"].lower(), model=model, system_prompt=prompt, effort=effort)
+                  repo=values["REVIEWER_REPO"].lower(), model=values["REVIEWER_MODEL"], system_prompt=prompt,
+                  effort=effort)
 
 
 # ---------------------------------------------------------------------------

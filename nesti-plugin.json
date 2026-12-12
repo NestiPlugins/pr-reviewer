@@ -9,7 +9,11 @@
     "env_example": ".env.example",
     "required": ["GITHUB_TOKEN", "OPENROUTER_API_KEY", "REVIEWER_BOT_LOGIN", "REVIEWER_NESTI_LOGIN", "REVIEWER_REPO"]
   },
-  "settings": [{"key": "REVIEWER_MODEL"}, {"key": "OPENROUTER_API_KEY", "secret": true}],
+  "settings": [
+    {"key": "REVIEWER_MODEL", "model": "openrouter"},
+    {"key": "REVIEWER_EFFORT", "choices": ["none", "minimal", "low", "medium", "high", "xhigh"]},
+    {"key": "OPENROUTER_API_KEY", "secret": true}
+  ],
   "events": [
     {"name": "github.pull_request.ready", "service": "reviewer", "port": 8080, "path": "/webhook/github",
      "readiness_path": "/healthz", "secret_key": "GITHUB_WEBHOOK_SECRET"}
