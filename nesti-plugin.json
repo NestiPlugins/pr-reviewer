@@ -2,6 +2,7 @@
   "schema_version": 1,
   "name": "pr-reviewer",
   "nesti_plugin_api": 1,
+  "version": "1.0.0",
   "compose": "compose.yml",
   "prepare": ["python3", "scripts/prepare.py"],
   "configure": ["python3", "scripts/configure.py"],
