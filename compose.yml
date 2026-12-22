@@ -1,6 +1,7 @@
 # The pr-reviewer plugin's single service: the diff-only reviewer (service/reviewer.py).
 # Nesti runs it as Compose project nesti-plugin-pr-reviewer after scripts/configure.py wrote the prompt.
-# Nesti supplies NESTI_PLUGIN_SHA (the image tag) and NESTI_PLUGIN_WORK_DIR (the generated prompt).
+# Nesti supplies NESTI_PLUGIN_SHA (the image tag), NESTI_PLUGIN_WORK_DIR (the generated prompt and bot login),
+# NESTI_REPOSITORY, NESTI_FORGE_LOGIN and the generated GITHUB_WEBHOOK_SECRET.
 name: nesti-plugin-pr-reviewer
 
 services:
@@ -16,18 +17,23 @@ services:
     mem_limit: 256m
     pids_limit: 64
     environment:
-      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:?GITHUB_WEBHOOK_SECRET must be set in .env}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:?run through nesti /plugin enable}
       GITHUB_TOKEN: ${GITHUB_TOKEN:?GITHUB_TOKEN must be set in .env}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?OPENROUTER_API_KEY must be set in .env}
-      REVIEWER_BOT_LOGIN: ${REVIEWER_BOT_LOGIN:?REVIEWER_BOT_LOGIN must be set in .env}
-      REVIEWER_NESTI_LOGIN: ${REVIEWER_NESTI_LOGIN:?REVIEWER_NESTI_LOGIN must be set in .env}
-      REVIEWER_REPO: ${REVIEWER_REPO:?REVIEWER_REPO must be set in .env}
+      REVIEWER_NESTI_LOGIN: ${NESTI_FORGE_LOGIN:?Nesti could not resolve its GitHub login; check NESTI_GITHUB_TOKEN}
+      REVIEWER_REPO: ${NESTI_REPOSITORY:?NESTI_GITHUB_REPOSITORY must be set in Nesti's .env}
       REVIEWER_MODEL: ${REVIEWER_MODEL:-deepseek/deepseek-v4-pro}
       REVIEWER_EFFORT: ${REVIEWER_EFFORT:-high}
     volumes:
       - type: bind
         source: ${NESTI_PLUGIN_WORK_DIR:?run through nesti /plugin enable}/generated/system_prompt.md
         target: /config/system_prompt.md
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${NESTI_PLUGIN_WORK_DIR:?run through nesti /plugin enable}/generated/bot_login
+        target: /config/bot_login
         read_only: true
         bind:
           create_host_path: false

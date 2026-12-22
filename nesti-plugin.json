@@ -2,18 +2,19 @@
   "schema_version": 1,
   "name": "pr-reviewer",
   "nesti_plugin_api": 1,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "compose": "compose.yml",
   "prepare": ["python3", "scripts/prepare.py"],
   "configure": ["python3", "scripts/configure.py"],
   "config": {
     "env_example": ".env.example",
-    "required": ["GITHUB_TOKEN", "OPENROUTER_API_KEY", "REVIEWER_BOT_LOGIN", "REVIEWER_NESTI_LOGIN", "REVIEWER_REPO"]
+    "required": ["GITHUB_TOKEN", "OPENROUTER_API_KEY"]
   },
   "settings": [
     {"key": "REVIEWER_MODEL", "model": "openrouter"},
     {"key": "REVIEWER_EFFORT", "choices": ["none", "minimal", "low", "medium", "high", "xhigh"]},
-    {"key": "OPENROUTER_API_KEY", "secret": true}
+    {"key": "OPENROUTER_API_KEY", "secret": true},
+    {"key": "GITHUB_TOKEN", "secret": true}
   ],
   "events": [
     {"name": "github.pull_request.ready", "service": "reviewer", "port": 8080, "path": "/webhook/github",

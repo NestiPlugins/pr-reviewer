@@ -24,6 +24,7 @@ GITHUB_API = "https://api.github.com"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 PORT = 8080
 SYSTEM_PROMPT_PATH = "/config/system_prompt.md"
+BOT_LOGIN_PATH = "/config/bot_login"  # written by scripts/configure.py: the GITHUB_TOKEN owner
 GITHUB_TIMEOUT = 30
 LLM_TIMEOUT = 900
 MAX_BODY_BYTES = 1048576
@@ -58,11 +59,22 @@ class Config:
     openrouter_url: str = OPENROUTER_URL
 
 
-_REQUIRED = ("GITHUB_WEBHOOK_SECRET", "GITHUB_TOKEN", "OPENROUTER_API_KEY", "REVIEWER_BOT_LOGIN",
-             "REVIEWER_NESTI_LOGIN", "REVIEWER_REPO", "REVIEWER_MODEL")
+_REQUIRED = ("GITHUB_WEBHOOK_SECRET", "GITHUB_TOKEN", "OPENROUTER_API_KEY", "REVIEWER_NESTI_LOGIN", "REVIEWER_REPO",
+             "REVIEWER_MODEL")
 
 
-def load_config(env: Mapping[str, str], prompt_path: str) -> Config:
+def _read_config_file(path: str, what: str) -> str:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+    except (OSError, ValueError) as exc:
+        raise ValueError("cannot read the %s %s: %s" % (what, path, exc)) from exc
+    if not text.strip():
+        raise ValueError("the %s %s is empty" % (what, path))
+    return text
+
+
+def load_config(env: Mapping[str, str], prompt_path: str, bot_login_path: str) -> Config:
     """Validated settings; raises ValueError."""
     values = {key: env.get(key, "").strip() for key in _REQUIRED}
     missing = [key for key, value in values.items() if not value]
@@ -70,19 +82,14 @@ def load_config(env: Mapping[str, str], prompt_path: str) -> Config:
         raise ValueError("missing settings: %s" % ", ".join(missing))
     if not REPO_RE.match(values["REVIEWER_REPO"]):
         raise ValueError("REVIEWER_REPO must be one owner/repo")
-    try:
-        with open(prompt_path, encoding="utf-8") as handle:
-            prompt = handle.read()
-    except (OSError, ValueError) as exc:
-        raise ValueError("cannot read the system prompt %s: %s" % (prompt_path, exc)) from exc
-    if not prompt.strip():
-        raise ValueError("the system prompt %s is empty" % prompt_path)
+    prompt = _read_config_file(prompt_path, "system prompt")
+    bot_login = _read_config_file(bot_login_path, "bot login").strip()
     effort = env.get("REVIEWER_EFFORT", "").strip() or None
     if effort is not None and effort not in EFFORTS:
         raise ValueError("REVIEWER_EFFORT must be empty or one of: %s" % ", ".join(EFFORTS))
     return Config(webhook_secret=values["GITHUB_WEBHOOK_SECRET"].encode("utf-8"),
                   github_token=values["GITHUB_TOKEN"], openrouter_key=values["OPENROUTER_API_KEY"],
-                  bot_login=values["REVIEWER_BOT_LOGIN"].lower(), nesti_login=values["REVIEWER_NESTI_LOGIN"].lower(),
+                  bot_login=bot_login.lower(), nesti_login=values["REVIEWER_NESTI_LOGIN"].lower(),
                   repo=values["REVIEWER_REPO"].lower(), model=values["REVIEWER_MODEL"], system_prompt=prompt,
                   effort=effort)
 
@@ -552,7 +559,7 @@ def make_server(reviewer: Reviewer, host: str, port: int) -> ThreadingHTTPServer
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
-        cfg = load_config(os.environ, SYSTEM_PROMPT_PATH)
+        cfg = load_config(os.environ, SYSTEM_PROMPT_PATH, BOT_LOGIN_PATH)
     except ValueError as exc:
         print("pr-reviewer: %s" % exc, file=sys.stderr)
         return 1

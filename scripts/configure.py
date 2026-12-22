@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """Enable-time configuration for the pr-reviewer plugin (``nesti /plugin enable pr-reviewer``).
 
-Nesti runs this before Compose starts, with three separate inputs:
+Nesti runs this before Compose starts, with these inputs:
   NESTI_PLUGIN_DIR       this package's installed sources (prompts)
   NESTI_PLUGIN_CONTEXT   Nesti's runtime context: the enabled author skills (package, skill,
                          revision, ref, arguments, phases, text) and the project path
   NESTI_PROJECT_PATH     the managed project, whose .omp/rules/*.md are embedded in the prompt
+  NESTI_FORGE            must be github
+  NESTI_REPOSITORY       the one owner/repo Nesti manages
+  NESTI_FORGE_LOGIN      the login Nesti opens PRs with
 plus NESTI_PLUGIN_SHA (the image tag), NESTI_PLUGIN_WORK_DIR (outputs) and the package .env
-values. Every problem is reported at once; any problem leaves the plugin disabled (Nesti then
-stops a reviewer that was running). Only on success does it write, below the work dir:
+values. The reviewer's own login is the owner of GITHUB_TOKEN. Every problem is reported at
+once; any problem leaves the plugin disabled (Nesti then stops a reviewer that was running).
+Only on success does it write, below the work dir:
   generated/system_prompt.md   review task + author standard (or none) + contract + project rules
+  generated/bot_login          the GITHUB_TOKEN owner's login, read by the service
 Python 3.6+, standard library only.
 """
 
@@ -30,6 +35,7 @@ REQUIRED_LABELS = ("triaged", "review:p0", "review:p1", "review:p2", "review:p3"
                    "feat", "fix", "docs", "refactor", "perf", "test", "chore", "ci", "build")
 REPO_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
 GENERATED = os.path.join("generated", "system_prompt.md")
+BOT_LOGIN = os.path.join("generated", "bot_login")
 _SKILL_KEYS = ("package", "skill", "revision", "ref", "arguments", "phases", "text")
 _INTRO = ("The author of this pull request worked to the standard below. "
           "You write no code; you measure the diff against it.\n")
@@ -109,14 +115,17 @@ def build_system_prompt(root: str, skills: List[Dict[str, Any]], rules: List[Tup
 # ---------------------------------------------------------------------------
 
 def check_settings(env: Dict[str, str]) -> List[str]:
-    """One repository; a bot login that is not the account Nesti opens PRs with."""
+    """Nesti's values: a GitHub forge, one repository and the login Nesti opens PRs with."""
+    forge = env.get("NESTI_FORGE", "")
+    if forge != "github":
+        return ["pr-reviewer reviews GitHub pull requests only; Nesti's NESTI_FORGE is %s, not github"
+                % (forge or "unset")]
     problems = []
-    if not REPO_RE.match(env.get("REVIEWER_REPO", "")):
-        problems.append("REVIEWER_REPO must name exactly one owner/repo (the repository Nesti manages)")
-    bot = env.get("REVIEWER_BOT_LOGIN", "").strip().lower()
-    if bot and bot == env.get("REVIEWER_NESTI_LOGIN", "").strip().lower():
-        problems.append("REVIEWER_BOT_LOGIN must be the reviewer's own account, not REVIEWER_NESTI_LOGIN "
-                        "(the login Nesti opens PRs with)")
+    if not REPO_RE.match(env.get("NESTI_REPOSITORY", "")):
+        problems.append("NESTI_GITHUB_REPOSITORY in Nesti's .env must name exactly one owner/repo")
+    if not env.get("NESTI_FORGE_LOGIN", "").strip():
+        problems.append("Nesti could not resolve the login it opens PRs with (NESTI_FORGE_LOGIN): "
+                        "check NESTI_GITHUB_TOKEN in Nesti's .env, then enable again")
     return problems
 
 
@@ -158,19 +167,23 @@ def _github(api: str, token: str, path: str) -> Any:
         return json.loads(response.read().decode("utf-8"))
 
 
-def check_github(api: str, token: str, bot: str, repo: str) -> Tuple[List[str], List[str]]:
-    """(problems, warnings): token owner = bot, triage access to repo, the labels the reviewer applies."""
+def check_github(api: str, token: str, nesti_login: str, repo: str) -> Tuple[List[str], List[str], str]:
+    """(problems, warnings, bot login): the token's owner is not Nesti, has triage access to repo, the labels exist."""
     try:
         user = _github(api, token, "/user")
-        if not isinstance(user, dict) or str(user.get("login", "")).lower() != bot.lower():
-            return ["GITHUB_TOKEN belongs to %r, not REVIEWER_BOT_LOGIN %r" % (
-                user.get("login") if isinstance(user, dict) else None, bot)], []
+        bot = str(user.get("login", "")) if isinstance(user, dict) else ""
+        if not bot:
+            return ["GitHub reported no login for GITHUB_TOKEN"], [], ""
+        if bot.lower() == nesti_login.strip().lower():
+            return ["GITHUB_TOKEN belongs to %r, the account Nesti opens PRs with; the reviewer needs its own "
+                    "account (README, Identity)" % bot], [], ""
         info = _github(api, token, "/repos/%s" % repo)
         permissions = info.get("permissions") if isinstance(info, dict) else None
         if not isinstance(permissions, dict):
-            return ["GitHub did not report %s's permissions on %s" % (bot, repo)], []
+            return ["GitHub did not report %s's permissions on %s" % (bot, repo)], [], ""
         if not any(permissions.get(level) for level in ("triage", "push", "maintain", "admin")):
-            return ["%s has no Triage (or higher) access to %s: it cannot label PRs (README, Identity)" % (bot, repo)], []
+            return ["%s has no Triage (or higher) access to %s: it cannot label PRs (README, Identity)" % (bot, repo)], \
+                [], ""
         warnings = []
         if any(permissions.get(level) for level in ("push", "maintain", "admin")):
             warnings.append("%s can push to %s; the reviewer never pushes, but its token could "
@@ -179,20 +192,21 @@ def check_github(api: str, token: str, bot: str, repo: str) -> Tuple[List[str], 
         while True:
             labels = _github(api, token, "/repos/%s/labels?per_page=100&page=%d" % (repo, page))
             if not isinstance(labels, list):
-                return ["GitHub returned no label list for %s" % repo], warnings
+                return ["GitHub returned no label list for %s" % repo], warnings, ""
             names.update(str(label.get("name", "")) for label in labels if isinstance(label, dict))
             if len(labels) < 100:
                 break
             page += 1
         missing = [label for label in REQUIRED_LABELS if label not in names]
         if missing:
-            return ["%s lacks the labels the reviewer applies: %s (README, Labels)" % (repo, ", ".join(missing))], warnings
-        return [], warnings
+            return ["%s lacks the labels the reviewer applies: %s (README, Labels)" % (repo, ", ".join(missing))], \
+                warnings, ""
+        return [], warnings, bot
     except urllib.error.HTTPError as exc:
         return ["GitHub answered %d %s for the bot token (check GITHUB_TOKEN and its repository access)"
-                % (exc.code, exc.reason)], []
+                % (exc.code, exc.reason)], [], ""
     except (urllib.error.URLError, OSError, ValueError) as exc:
-        return ["cannot check the GitHub prerequisites: %s" % exc], []
+        return ["cannot check the GitHub prerequisites: %s" % exc], [], ""
 
 
 # ---------------------------------------------------------------------------
@@ -225,7 +239,7 @@ def main(env: Optional[Dict[str, str]] = None, runner: Optional[prepare.Runner] 
               file=sys.stderr)
         return 1
     root, work_dir = env["NESTI_PLUGIN_DIR"], env["NESTI_PLUGIN_WORK_DIR"]
-    problems, warnings, text = [], [], ""
+    problems, warnings, text, bot = [], [], "", ""
     rule_problems, rules = read_rules(env.get("NESTI_PROJECT_PATH", ""))
     problems += rule_problems
     try:
@@ -238,8 +252,8 @@ def main(env: Optional[Dict[str, str]] = None, runner: Optional[prepare.Runner] 
     problems += settings
     problems += check_image(runner, env["NESTI_PLUGIN_SHA"])
     if not settings:
-        github_problems, warnings = check_github(api, env.get("GITHUB_TOKEN", ""), env.get("REVIEWER_BOT_LOGIN", ""),
-                                                 env.get("REVIEWER_REPO", ""))
+        github_problems, warnings, bot = check_github(api, env.get("GITHUB_TOKEN", ""), env["NESTI_FORGE_LOGIN"],
+                                                      env["NESTI_REPOSITORY"])
         problems += github_problems
     for warning in warnings:
         print("pr-reviewer configure: warning: %s" % warning)
@@ -249,7 +263,10 @@ def main(env: Optional[Dict[str, str]] = None, runner: Optional[prepare.Runner] 
         print("pr-reviewer configure: the reviewer stays disabled; Nesti stops it if it was running.", file=sys.stderr)
         return 1
     _write_atomic(os.path.join(work_dir, GENERATED), text.encode("utf-8"))
+    _write_atomic(os.path.join(work_dir, BOT_LOGIN), bot.encode("utf-8"))
     standards = [provenance(skill) for skill in context["skills"]]
+    print("pr-reviewer configure: reviewing %s as %s; PRs by %s" % (env["NESTI_REPOSITORY"], bot,
+                                                                     env["NESTI_FORGE_LOGIN"]))
     print("pr-reviewer configure: author standard: %s" % ("; ".join(standards) if standards
                                                            else "none (the reviewer's own contract only)"))
     print("pr-reviewer configure: project rules: %s" % (

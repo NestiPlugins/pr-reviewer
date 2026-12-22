@@ -8,11 +8,13 @@ A Nesti plugin that reviews the GitHub PRs Nesti opens. It sends the PR title, b
 nesti /plugin install NestiPlugins/pr-reviewer
 ```
 
-Nesti shows what the package runs and asks you to trust it, then builds the image and prints the path of the settings file.
+Nesti shows what the package runs and asks you to trust it, then builds the image. On a terminal it then opens the `nesti` menu on pr-reviewer, where you fill in the settings below and enable it.
+
+Nesti must manage a GitHub repository (`NESTI_FORGE=github`): the reviewer takes the repository, the login Nesti opens PRs with and the webhook signing secret from Nesti, so you never enter them.
 
 ## Identity
 
-The reviewer needs its own GitHub machine account, never the one Nesti pushes with. Create the account and its token yourself.
+The reviewer needs its own GitHub machine account, never the one Nesti pushes with. Create the account and its token yourself; the reviewer learns its login from the token, and `enable` refuses a token of Nesti's own account.
 
 - **Recommended:** the repository in an organization, the account with the **Triage** role, and a fine-grained PAT for that one repository with Contents: read, Pull requests: read and write, Issues: read, Metadata: read.
 - **Supervised pilot only:** a personal repository with the account as collaborator and a classic PAT with `repo` scope. That token can push; `enable` warns about it.
@@ -28,19 +30,16 @@ for l in triaged review:p0 review:p1 review:p2 review:p3 feat fix docs refactor 
 
 ## Settings
 
-Copy `.env.example` to the settings file `install` printed (`<Nesti>/.private/plugins/config/pr-reviewer/.env`) and fill it in:
+Set them in the `nesti` menu, or with `nesti /pr-reviewer <KEY> <value>` (value `-` asks for a secret at a hidden prompt); an enabled reviewer restarts. They live in `<Nesti>/.private/plugins/config/pr-reviewer/.env`.
 
 | Key | Meaning |
 |---|---|
-| `GITHUB_WEBHOOK_SECRET` | Signs Nesti's deliveries; generate it with `openssl rand -hex 32` |
 | `GITHUB_TOKEN` | The reviewer account's PAT (see Identity) |
-| `REVIEWER_BOT_LOGIN` | The reviewer account's login |
-| `REVIEWER_NESTI_LOGIN` | The login Nesti opens PRs with; PRs by other authors are skipped |
-| `REVIEWER_REPO` | The one `owner/repo` Nesti manages |
 | `OPENROUTER_API_KEY` | OpenRouter key for the review model |
-| `REVIEWER_MODEL` | Optional OpenRouter model id with an optional `:<effort>`; default `deepseek/deepseek-v4-pro:high` |
+| `REVIEWER_MODEL` | Optional OpenRouter model id from Nesti's catalog; default `deepseek/deepseek-v4-pro` |
+| `REVIEWER_EFFORT` | Optional reasoning effort: `none`, `minimal`, `low`, `medium`, `high` or `xhigh`; default `high` |
 
-Change `REVIEWER_MODEL` or `OPENROUTER_API_KEY` later with `nesti /pr-reviewer <KEY> <value>` (value `-` asks for a secret at a hidden prompt); an enabled reviewer restarts.
+Nesti supplies the rest: `NESTI_REPOSITORY` (its `NESTI_GITHUB_REPOSITORY`), `NESTI_FORGE_LOGIN` (the login of its `NESTI_GITHUB_TOKEN`; PRs by other authors are skipped) and `GITHUB_WEBHOOK_SECRET`, generated at the first enable (rotate it with `nesti /pr-reviewer GITHUB_WEBHOOK_SECRET -`).
 
 ## Enable
 
@@ -49,7 +48,7 @@ nesti /boost                       # only if the managed project has no .omp/rul
 nesti /plugin enable pr-reviewer
 ```
 
-`enable` checks the settings, the token, the Triage role and the labels, and reports every problem at once. From then on every PR Nesti opens gets one review. Run `enable` again after changing skills or running `nesti /boost`; `nesti /plugin list` then shows the reviewer as `stale`. If a PR gets no review, check `docker logs nesti-pr-reviewer`.
+`enable` checks Nesti's forge and repository, the token, the Triage role and the labels, and reports every problem at once. From then on every PR Nesti opens gets one review. Run `enable` again after changing skills or running `nesti /boost`; `nesti /plugin list` then shows the reviewer as `stale`. If a PR gets no review, check `docker logs nesti-pr-reviewer`.
 
 ## Update, disable, remove
 

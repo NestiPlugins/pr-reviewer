@@ -224,7 +224,7 @@ class Configure(unittest.TestCase):
                     "NESTI_PLUGIN_CONFIG_DIR": str(self.config), "NESTI_PLUGIN_CONTEXT": str(self.context),
                     "NESTI_PLUGIN_NAME": "pr-reviewer", "NESTI_PLUGIN_SHA": SHA,
                     "NESTI_PROJECT_PATH": str(self.project), "GITHUB_TOKEN": TOKEN,
-                    "REVIEWER_BOT_LOGIN": "rev-bot", "REVIEWER_REPO": "owner/app", "REVIEWER_NESTI_LOGIN": "nesti-bot"}
+                    "NESTI_FORGE": "github", "NESTI_REPOSITORY": "owner/app", "NESTI_FORGE_LOGIN": "nesti-bot"}
         self.docker = FakeDocker()
         FakeGitHub.routes, FakeGitHub.auth = github_routes(), []
 
@@ -249,6 +249,7 @@ class Configure(unittest.TestCase):
         self.assertIn(fragment, err)
         self.assertIn("stays disabled; Nesti stops it if it was running", err)
         self.assertFalse(self.generated.exists(), "nothing is written on failure")
+        self.assertFalse((self.work / configure.BOT_LOGIN).exists(), "nothing is written on failure")
 
     def test_success_writes_the_prompt_with_the_project_rules(self):
         self.write_context([skill(arguments={"level": "ultra"})])
@@ -260,6 +261,9 @@ class Configure(unittest.TestCase):
         self.assertEqual(self.generated.stat().st_mode & 0o777, 0o644, "readable by the container's uid 65534")
         self.assertIn("author standard: ponytail/ponytail@%s (level=ultra)" % SHA, out)
         self.assertIn("project rules: 1 files", out)
+        self.assertIn("reviewing owner/app as rev-bot; PRs by nesti-bot", out)
+        self.assertEqual((self.work / configure.BOT_LOGIN).read_text(encoding="utf-8"), "rev-bot")
+        self.assertEqual((self.work / configure.BOT_LOGIN).stat().st_mode & 0o777, 0o644)
         self.assertEqual(set(FakeGitHub.auth), {"Bearer %s" % TOKEN})
         self.assertNotIn(TOKEN, out + err)
 
@@ -287,16 +291,20 @@ class Configure(unittest.TestCase):
         code, _, err = self.run_main()
         self.assert_refused(code, err, "image nesti-pr-reviewer:%s is missing" % SHA)
 
-    def test_settings(self):
-        code, _, err = self.run_main(REVIEWER_REPO="owner/app,owner/other")
-        self.assert_refused(code, err, "REVIEWER_REPO must name exactly one owner/repo")
-        code, _, err = self.run_main(REVIEWER_BOT_LOGIN="Nesti-Bot")
-        self.assert_refused(code, err, "not REVIEWER_NESTI_LOGIN")
+    def test_nestis_values(self):
+        for forge in ("gitlab", ""):
+            code, _, err = self.run_main(NESTI_FORGE=forge)
+            self.assert_refused(code, err, "GitHub pull requests only; Nesti's NESTI_FORGE is %s" % (forge or "unset"))
+        self.assertEqual(FakeGitHub.auth, [], "no GitHub call on another forge")
+        code, _, err = self.run_main(NESTI_REPOSITORY="owner/app,owner/other")
+        self.assert_refused(code, err, "NESTI_GITHUB_REPOSITORY in Nesti's .env must name exactly one owner/repo")
+        code, _, err = self.run_main(NESTI_FORGE_LOGIN="")
+        self.assert_refused(code, err, "NESTI_FORGE_LOGIN")
 
     def test_github_prerequisites(self):
-        FakeGitHub.routes = github_routes(login="someone-else")
+        FakeGitHub.routes = github_routes(login="Nesti-Bot")
         code, _, err = self.run_main()
-        self.assert_refused(code, err, "belongs to 'someone-else', not REVIEWER_BOT_LOGIN 'rev-bot'")
+        self.assert_refused(code, err, "belongs to 'Nesti-Bot', the account Nesti opens PRs with")
         FakeGitHub.routes = github_routes(permissions={"pull": True})
         code, _, err = self.run_main()
         self.assert_refused(code, err, "no Triage (or higher) access")
@@ -310,6 +318,7 @@ class Configure(unittest.TestCase):
         self.assertIn("can push to owner/app; the reviewer never pushes", out)
         FakeGitHub.routes = {}
         self.generated.unlink()
+        (self.work / configure.BOT_LOGIN).unlink()
         code, _, err = self.run_main()
         self.assert_refused(code, err, "GitHub answered 404")
         self.assertNotIn(TOKEN, err)
@@ -330,17 +339,21 @@ class ServiceUnits(unittest.TestCase):
             prompt = os.path.join(tmp, "p.md")
             with open(prompt, "w") as handle:
                 handle.write("PROMPT")
+            bot = os.path.join(tmp, "bot_login")
+            with open(bot, "w") as handle:
+                handle.write("Rev-Bot")
             env = {"GITHUB_WEBHOOK_SECRET": "s", "GITHUB_TOKEN": "t", "OPENROUTER_API_KEY": "k",
-                   "REVIEWER_BOT_LOGIN": "bot", "REVIEWER_NESTI_LOGIN": "nesti", "REVIEWER_REPO": "o/r",
-                   "REVIEWER_MODEL": "a/b:free"}
-            cfg = reviewer.load_config(dict(env, REVIEWER_EFFORT="medium"), prompt)
-            self.assertEqual((cfg.model, cfg.effort), ("a/b:free", "medium"))
+                   "REVIEWER_NESTI_LOGIN": "nesti", "REVIEWER_REPO": "o/r", "REVIEWER_MODEL": "a/b:free"}
+            cfg = reviewer.load_config(dict(env, REVIEWER_EFFORT="medium"), prompt, bot)
+            self.assertEqual((cfg.model, cfg.effort, cfg.bot_login), ("a/b:free", "medium", "rev-bot"))
             for unset in ({}, {"REVIEWER_EFFORT": " "}):
-                cfg = reviewer.load_config(dict(env, **unset), prompt)
+                cfg = reviewer.load_config(dict(env, **unset), prompt, bot)
                 self.assertEqual((cfg.model, cfg.effort), ("a/b:free", None))
             for effort in ("max", "High", "free"):
                 with self.assertRaises(ValueError, msg=effort):
-                    reviewer.load_config(dict(env, REVIEWER_EFFORT=effort), prompt)
+                    reviewer.load_config(dict(env, REVIEWER_EFFORT=effort), prompt, bot)
+            with self.assertRaisesRegex(ValueError, "bot login"):
+                reviewer.load_config(env, prompt, os.path.join(tmp, "missing"))
 
     def test_anchors_and_numbered_patch(self):
         self.assertEqual(reviewer.anchorable_lines(PATCH), (frozenset({1, 2, 3, 4}), frozenset({1, 2, 3})))
@@ -619,17 +632,18 @@ MANIFEST = {
     "schema_version": 1,
     "name": "pr-reviewer",
     "nesti_plugin_api": 1,
-    "version": "1.0.0",
+    "version": "1.1.0",
     "compose": "compose.yml",
     "prepare": ["python3", "scripts/prepare.py"],
     "configure": ["python3", "scripts/configure.py"],
     "config": {
         "env_example": ".env.example",
-        "required": ["GITHUB_TOKEN", "OPENROUTER_API_KEY", "REVIEWER_BOT_LOGIN", "REVIEWER_NESTI_LOGIN", "REVIEWER_REPO"],
+        "required": ["GITHUB_TOKEN", "OPENROUTER_API_KEY"],
     },
     "settings": [{"key": "REVIEWER_MODEL", "model": "openrouter"},
                  {"key": "REVIEWER_EFFORT", "choices": ["none", "minimal", "low", "medium", "high", "xhigh"]},
-                 {"key": "OPENROUTER_API_KEY", "secret": True}],
+                 {"key": "OPENROUTER_API_KEY", "secret": True},
+                 {"key": "GITHUB_TOKEN", "secret": True}],
     "events": [
         {"name": "github.pull_request.ready", "service": "reviewer", "port": 8080, "path": "/webhook/github",
          "readiness_path": "/healthz", "secret_key": "GITHUB_WEBHOOK_SECRET"},
@@ -659,11 +673,14 @@ class PackageFiles(unittest.TestCase):
         self.assertEqual(manifest, MANIFEST)
         example = (ROOT / manifest["config"]["env_example"]).read_text()
         keys = re.findall(r"^([A-Z_]+)=", example, re.M)
-        self.assertLessEqual(set(manifest["config"]["required"])
-                             | {"GITHUB_WEBHOOK_SECRET", "REVIEWER_MODEL", "REVIEWER_EFFORT"}, set(keys))
+        self.assertEqual(keys, ["GITHUB_TOKEN", "OPENROUTER_API_KEY", "REVIEWER_MODEL", "REVIEWER_EFFORT"],
+                         "the operator sets only these; Nesti supplies the repository, its login and the secret")
         self.assertIn("REVIEWER_MODEL=deepseek/deepseek-v4-pro\n", example)
         self.assertIn("REVIEWER_EFFORT=high\n", example)
         compose = (ROOT / "compose.yml").read_text()
+        self.assertIn("REVIEWER_REPO: ${NESTI_REPOSITORY:?", compose)
+        self.assertIn("REVIEWER_NESTI_LOGIN: ${NESTI_FORGE_LOGIN:?", compose)
+        self.assertNotIn("REVIEWER_BOT_LOGIN", compose)
         self.assertIn("${REVIEWER_MODEL:-deepseek/deepseek-v4-pro}", compose)
         self.assertIn("${REVIEWER_EFFORT:-high}", compose)
         for name in (".env.example", "compose.yml", "nesti-plugin.json"):
@@ -682,10 +699,8 @@ class PackageFiles(unittest.TestCase):
         self.assertEqual((svc.get("read_only"), svc.get("user"), svc.get("cap_drop")), (True, "65534:65534", ["ALL"]))
         self.assertIn(str(svc.get("mem_limit")), ("256m", "268435456"))
         self.assertEqual(svc.get("pids_limit"), 64)
-        self.assertEqual(len(svc["volumes"]), 1)
-        mount = svc["volumes"][0]
-        self.assertEqual((mount["type"], mount.get("read_only"), mount["target"]),
-                         ("bind", True, "/config/system_prompt.md"))
+        self.assertEqual([(m["type"], m.get("read_only"), m["target"]) for m in svc["volumes"]],
+                         [("bind", True, reviewer.SYSTEM_PROMPT_PATH), ("bind", True, reviewer.BOT_LOGIN_PATH)])
         self.assertEqual(set(svc["networks"]), {"default", "nesti-plugins"})
         self.assertIs(config["networks"]["nesti-plugins"].get("external"), True)
         self.assertIn("${NESTI_PLUGIN_SHA", svc["image"])
